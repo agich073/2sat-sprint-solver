@@ -1,104 +1,178 @@
-"""Fast 2-SAT solver for the make.fun '64-Instance 2-SAT Sprint'.
+"""Fast 2-SAT solver v7 = v6 + Tarjan with negated-index finish marks.
 
-Reads a batch of 2-SAT instances and prints SAT / UNSAT per instance.
-
-Input format (whitespace separated integers):
-    T
-    N M
-    a b        (M lines, literal a OR literal b; negative = negated)
-    ...
-
-Modes:
-    - If /input exists, every /input/<id>.in file is solved and the
-      result is written to /output/<id>.out (one line per instance).
-    - Otherwise the batch is read from stdin and written to stdout.
-
-Algorithm: implication graph + iterative Tarjan SCC.
-A variable and its negation in the same SCC means UNSAT.
-Tarjan runs in a single pass over the graph (no reversed graph needed)
-and stops an instance early as soon as a complementary pair is found
-inside one SCC.
-
-Python 3.13, standard library only.
+When a node's SCC is assigned, its index is negated. The inner loop then
+needs no separate on-stack array: index[w] > 0 means w is still open.
 """
 
 import os
 import sys
 
 
-def satisfiable(n, seg):
-    """seg: list of 2*M literal ints for one instance with n variables."""
-    nn = 2 * n
-    g = [[] for _ in range(nn)]
-
-    # Build the implication graph.
-    # Literal x -> node:  x > 0 -> 2x-1 (true),  x < 0 -> -2x-2 (false).
-    # Negation of a node is node ^ 1.
-    for i in range(0, len(seg), 2):
-        a = seg[i]
-        b = seg[i + 1]
-        an = 2 * a - 1 if a > 0 else -2 * a - 2
-        bn = 2 * b - 1 if b > 0 else -2 * b - 2
-        if an == (bn ^ 1):
-            continue  # clause (a OR -a): always true, adds no edges
-        g[an ^ 1].append(bn)
-        g[bn ^ 1].append(an)
-
-    index = [-1] * nn
-    low = [0] * nn
-    comp = [-1] * nn
-    onstack = bytearray(nn)
+def _tarjan_literal(g, n):
+    size = 2 * n + 1
+    index = [0] * size
+    low = [0] * size
+    comp = [-1] * size
     stack = []
-    counter = 0
-    comp_id = 0
-
-    for s in range(nn):
-        if index[s] >= 0:
+    counter = 1
+    cid = 0
+    for s in range(-n, n + 1):
+        if s == 0 or index[s]:
             continue
         index[s] = low[s] = counter
         counter += 1
         stack.append(s)
-        onstack[s] = 1
-        work_v = [s]
-        work_i = [iter(g[s])]
-        while work_v:
-            v = work_v[-1]
+        wv = [s]
+        wi = [0]
+        while wv:
+            v = wv[-1]
+            gv = g[v]
+            i = wi[-1]
             descended = False
-            for w in work_i[-1]:
+            lv = low[v]
+            while i < len(gv):
+                w = gv[i]
+                i += 1
                 iw = index[w]
-                if iw < 0:
+                if iw == 0:
                     index[w] = low[w] = counter
                     counter += 1
                     stack.append(w)
-                    onstack[w] = 1
-                    work_v.append(w)
-                    work_i.append(iter(g[w]))
+                    wi[-1] = i
+                    low[v] = lv
+                    wv.append(w)
+                    wi.append(0)
                     descended = True
                     break
-                elif onstack[w] and iw < low[v]:
-                    low[v] = iw
+                elif iw > 0 and iw < lv:
+                    lv = iw
             if descended:
                 continue
-            work_v.pop()
-            work_i.pop()
-            if work_v:
-                p = work_v[-1]
-                if low[v] < low[p]:
-                    low[p] = low[v]
-            if low[v] == index[v]:
-                members = []
+            low[v] = lv
+            wv.pop()
+            wi.pop()
+            if wv:
+                p = wv[-1]
+                if lv < low[p]:
+                    low[p] = lv
+            if lv == index[v]:
                 while True:
                     w = stack.pop()
-                    onstack[w] = 0
-                    comp[w] = comp_id
-                    members.append(w)
+                    comp[w] = cid
+                    index[w] = -index[w]
+                    if comp[-w] == cid:
+                        return False
                     if w == v:
                         break
-                for w in members:
-                    if comp[w ^ 1] == comp_id:
-                        return False
-                comp_id += 1
+                cid += 1
     return True
+
+
+def _tarjan_compact(g, k):
+    nn = 2 * k
+    index = [0] * nn
+    low = [0] * nn
+    comp = [-1] * nn
+    stack = []
+    counter = 1
+    cid = 0
+    for s in range(nn):
+        if index[s]:
+            continue
+        index[s] = low[s] = counter
+        counter += 1
+        stack.append(s)
+        wv = [s]
+        wi = [0]
+        while wv:
+            v = wv[-1]
+            gv = g[v]
+            i = wi[-1]
+            descended = False
+            lv = low[v]
+            while i < len(gv):
+                w = gv[i]
+                i += 1
+                iw = index[w]
+                if iw == 0:
+                    index[w] = low[w] = counter
+                    counter += 1
+                    stack.append(w)
+                    wi[-1] = i
+                    low[v] = lv
+                    wv.append(w)
+                    wi.append(0)
+                    descended = True
+                    break
+                elif iw > 0 and iw < lv:
+                    lv = iw
+            if descended:
+                continue
+            low[v] = lv
+            wv.pop()
+            wi.pop()
+            if wv:
+                p = wv[-1]
+                if lv < low[p]:
+                    low[p] = lv
+            if lv == index[v]:
+                while True:
+                    w = stack.pop()
+                    comp[w] = cid
+                    index[w] = -index[w]
+                    if comp[w ^ 1] == cid:
+                        return False
+                    if w == v:
+                        break
+                cid += 1
+    return True
+
+
+def satisfiable(ints, pos, n, m):
+    end = pos + 2 * m
+    if m >= n:
+        g = [[] for _ in range(2 * n + 1)]
+        i = pos
+        while i < end:
+            a = ints[i]
+            b = ints[i + 1]
+            i += 2
+            if a == -b:
+                continue
+            g[-a].append(b)
+            g[-b].append(a)
+        return _tarjan_literal(g, n)
+
+    used = bytearray(n + 1)
+    i = pos
+    while i < end:
+        a = ints[i]
+        b = ints[i + 1]
+        i += 2
+        used[a if a > 0 else -a] = 1
+        used[b if b > 0 else -b] = 1
+    cmap = [0] * (2 * n + 1)
+    k = 0
+    for v in range(1, n + 1):
+        if used[v]:
+            cmap[v] = 2 * k + 1
+            cmap[-v] = 2 * k
+            k += 1
+    if k == 0:
+        return True
+    g = [[] for _ in range(2 * k)]
+    i = pos
+    while i < end:
+        a = ints[i]
+        b = ints[i + 1]
+        i += 2
+        if a == -b:
+            continue
+        ca = cmap[a]
+        cb = cmap[b]
+        g[ca ^ 1].append(cb)
+        g[cb ^ 1].append(ca)
+    return _tarjan_compact(g, k)
 
 
 def solve_all(data):
@@ -112,9 +186,8 @@ def solve_all(data):
         n = ints[pos]
         m = ints[pos + 1]
         pos += 2
-        seg = ints[pos:pos + 2 * m]
+        out.append("SAT" if satisfiable(ints, pos, n, m) else "UNSAT")
         pos += 2 * m
-        out.append("SAT" if satisfiable(n, seg) else "UNSAT")
     return out
 
 
