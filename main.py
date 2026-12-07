@@ -1,11 +1,48 @@
-"""Fast 2-SAT solver v7 = v6 + Tarjan with negated-index finish marks.
+"""Fast 2-SAT solver v8.
 
-When a node's SCC is assigned, its index is negated. The inner loop then
-needs no separate on-stack array: index[w] > 0 means w is still open.
+- Parse: CPython's C JSON scanner (the _json accelerator used directly,
+  avoiding the json package's import cost) over a comma-translated
+  buffer; falls back to map(int, split()) if anything is off.
+- Build: iterator-zip over clause pairs.
+- SCC: Tarjan where adjacency edges are popped as they are consumed,
+  so no neighbor-index bookkeeping is needed. Finished nodes get a
+  negated index, which doubles as the on-stack test.
+- Sparse instances (m < n) are compacted to appearing variables first.
 """
 
 import os
 import sys
+
+_TT = {32: ",", 10: ",", 9: ",", 13: ","}
+
+
+class _Ctx:
+    pass
+
+
+try:
+    import _json
+
+    _ctx = _Ctx()
+    _ctx.object_hook = None
+    _ctx.parse_float = float
+    _ctx.parse_int = int
+    _ctx.parse_constant = None
+    _ctx.object_pairs_hook = None
+    _ctx.memo = {}
+    _ctx.strict = True
+    _scan = _json.make_scanner(_ctx)
+except Exception:
+    _scan = None
+
+
+def _parse_ints(data):
+    if _scan is not None:
+        try:
+            return _scan("[" + data.decode().rstrip().translate(_TT) + "]", 0)[0]
+        except Exception:
+            pass
+    return list(map(int, data.split()))
 
 
 def _tarjan_literal(g, n):
@@ -13,51 +50,40 @@ def _tarjan_literal(g, n):
     index = [0] * size
     low = [0] * size
     comp = [-1] * size
-    stack = []
+    tstack = []
     counter = 1
     cid = 0
     for s in range(-n, n + 1):
         if s == 0 or index[s]:
             continue
-        index[s] = low[s] = counter
-        counter += 1
-        stack.append(s)
-        wv = [s]
-        wi = [0]
-        while wv:
-            v = wv[-1]
+        stack = [s]
+        while stack:
+            v = stack[-1]
+            if index[v] == 0:
+                index[v] = low[v] = counter
+                counter += 1
+                tstack.append(v)
             gv = g[v]
-            i = wi[-1]
             descended = False
-            lv = low[v]
-            while i < len(gv):
-                w = gv[i]
-                i += 1
+            while gv:
+                w = gv.pop()
                 iw = index[w]
                 if iw == 0:
-                    index[w] = low[w] = counter
-                    counter += 1
                     stack.append(w)
-                    wi[-1] = i
-                    low[v] = lv
-                    wv.append(w)
-                    wi.append(0)
                     descended = True
                     break
-                elif iw > 0 and iw < lv:
-                    lv = iw
+                elif iw > 0 and iw < low[v]:
+                    low[v] = iw
             if descended:
                 continue
-            low[v] = lv
-            wv.pop()
-            wi.pop()
-            if wv:
-                p = wv[-1]
-                if lv < low[p]:
-                    low[p] = lv
-            if lv == index[v]:
+            stack.pop()
+            if stack:
+                p = stack[-1]
+                if low[v] < low[p]:
+                    low[p] = low[v]
+            if low[v] == index[v]:
                 while True:
-                    w = stack.pop()
+                    w = tstack.pop()
                     comp[w] = cid
                     index[w] = -index[w]
                     if comp[-w] == cid:
@@ -73,51 +99,40 @@ def _tarjan_compact(g, k):
     index = [0] * nn
     low = [0] * nn
     comp = [-1] * nn
-    stack = []
+    tstack = []
     counter = 1
     cid = 0
     for s in range(nn):
         if index[s]:
             continue
-        index[s] = low[s] = counter
-        counter += 1
-        stack.append(s)
-        wv = [s]
-        wi = [0]
-        while wv:
-            v = wv[-1]
+        stack = [s]
+        while stack:
+            v = stack[-1]
+            if index[v] == 0:
+                index[v] = low[v] = counter
+                counter += 1
+                tstack.append(v)
             gv = g[v]
-            i = wi[-1]
             descended = False
-            lv = low[v]
-            while i < len(gv):
-                w = gv[i]
-                i += 1
+            while gv:
+                w = gv.pop()
                 iw = index[w]
                 if iw == 0:
-                    index[w] = low[w] = counter
-                    counter += 1
                     stack.append(w)
-                    wi[-1] = i
-                    low[v] = lv
-                    wv.append(w)
-                    wi.append(0)
                     descended = True
                     break
-                elif iw > 0 and iw < lv:
-                    lv = iw
+                elif iw > 0 and iw < low[v]:
+                    low[v] = iw
             if descended:
                 continue
-            low[v] = lv
-            wv.pop()
-            wi.pop()
-            if wv:
-                p = wv[-1]
-                if lv < low[p]:
-                    low[p] = lv
-            if lv == index[v]:
+            stack.pop()
+            if stack:
+                p = stack[-1]
+                if low[v] < low[p]:
+                    low[p] = low[v]
+            if low[v] == index[v]:
                 while True:
-                    w = stack.pop()
+                    w = tstack.pop()
                     comp[w] = cid
                     index[w] = -index[w]
                     if comp[w ^ 1] == cid:
@@ -132,11 +147,9 @@ def satisfiable(ints, pos, n, m):
     end = pos + 2 * m
     if m >= n:
         g = [[] for _ in range(2 * n + 1)]
-        i = pos
-        while i < end:
-            a = ints[i]
-            b = ints[i + 1]
-            i += 2
+        it = iter(ints[pos:end])
+        for a in it:
+            b = next(it)
             if a == -b:
                 continue
             g[-a].append(b)
@@ -176,7 +189,7 @@ def satisfiable(ints, pos, n, m):
 
 
 def solve_all(data):
-    ints = list(map(int, data.split()))
+    ints = _parse_ints(data)
     if not ints:
         return []
     t = ints[0]
