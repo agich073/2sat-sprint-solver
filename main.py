@@ -1,4 +1,4 @@
-"""Fast 2-SAT solver v16 (prototype).
+"""Fast 2-SAT solver v24 (prototype): v16 + raw POSIX I/O and os._exit(0).
 
 Changes from v15:
 - Build: literal -> vertex id conversion is done by two module-level
@@ -186,23 +186,42 @@ def solve_all(data):
 
 
 def main():
+    _exit = os._exit
     if os.path.isdir("/input"):
         files = sorted(f for f in os.listdir("/input") if f.endswith(".in"))
         if files:
             os.makedirs("/output", exist_ok=True)
             for name in files:
-                with open(os.path.join("/input", name), "rb") as fh:
-                    res = solve_all(fh.read())
-                out_name = name[:-3] + ".out"
-                with open(os.path.join("/output", out_name), "w") as fh:
-                    fh.write("\n".join(res))
-                    if res:
-                        fh.write("\n")
-        return
-    data = sys.stdin.buffer.read()
+                fd = os.open("/input/" + name, os.O_RDONLY)
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 1 << 20)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                os.close(fd)
+                data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+                res = solve_all(data)
+                payload = ("\n".join(res) + "\n").encode() if res else b""
+                fd = os.open("/output/" + name[:-3] + ".out",
+                             os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+                while payload:
+                    payload = payload[os.write(fd, payload):]
+                os.close(fd)
+        _exit(0)
+    chunks = []
+    while True:
+        chunk = os.read(0, 1 << 20)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
     if data.strip():
         res = solve_all(data)
-        sys.stdout.write("\n".join(res) + "\n")
+        payload = ("\n".join(res) + "\n").encode()
+        while payload:
+            payload = payload[os.write(1, payload):]
+    _exit(0)
 
 
 if __name__ == "__main__":
