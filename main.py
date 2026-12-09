@@ -1,17 +1,20 @@
-"""Fast 2-SAT solver v13.
+"""Fast 2-SAT solver v15.
 
 Parse is CPython's C JSON scanner (the _json accelerator used directly,
 avoiding the json package's import cost) over a comma-translated buffer,
 with a map(int, split()) fallback. The implication graph is walked with
 Gabow's path-based SCC algorithm driven by edge popping: adjacency edges
 are consumed as they are traversed, so no neighbour-index bookkeeping is
-needed. When a component finishes, still-unvisited negations of its
-members are marked finished with the mirror component's id -- in a
-skew-symmetric graph the mirror of a finished component is itself a
-component, and walking it could not change the answer, so roughly half
-the graph is never walked. A component closing over a literal and its
-negation ends the instance as UNSAT at once. Sparse instances (m < n)
-are compacted to the variables that appear before the walk.
+needed. One state array carries the walk: 0 is unvisited, a positive
+value is the preorder while the vertex is active, and a negative value
+is the finished component's id negated. When a component finishes,
+still-unvisited negations of its members are marked finished with the
+mirror component's id -- in a skew-symmetric graph the mirror of a
+finished component is itself a component, and walking it could not
+change the answer, so roughly half the graph is never walked. A
+component closing over a literal and its negation ends the instance as
+UNSAT at once. Sparse instances (m < n) are compacted to the variables
+that appear before the walk.
 """
 
 import os
@@ -51,19 +54,18 @@ def _parse_ints(data):
 
 def _gabow_literal(g, n):
     size = 2 * n + 1
-    pre = [0] * size
-    comp = [-1] * size
+    state = [0] * size
     stack = []
     bounds = []
     counter = 1
     cid = 0
     for s in range(-n, n + 1):
-        if s == 0 or pre[s] or comp[s] != -1 or not g[s]:
+        if s == 0 or state[s] or not g[s]:
             continue
-        pre[s] = counter
+        state[s] = counter
         counter += 1
         stack.append(s)
-        bounds.append(pre[s])
+        bounds.append(state[s])
         verts = [s]
         while verts:
             v = verts[-1]
@@ -71,33 +73,34 @@ def _gabow_literal(g, n):
             descended = False
             while gv:
                 w = gv.pop()
-                if comp[w] != -1:
+                sw = state[w]
+                if sw < 0:
                     continue
-                if pre[w] == 0:
-                    pre[w] = counter
+                if sw == 0:
+                    state[w] = counter
                     counter += 1
                     stack.append(w)
-                    bounds.append(pre[w])
+                    bounds.append(state[w])
                     verts.append(w)
                     descended = True
                     break
-                pw = pre[w]
-                while bounds[-1] > pw:
+                while bounds[-1] > sw:
                     bounds.pop()
             if descended:
                 continue
             verts.pop()
-            if bounds[-1] == pre[v]:
+            if bounds[-1] == state[v]:
                 bounds.pop()
-                mirror = cid + 1
+                mark = -(cid + 1)
+                mirror = -(cid + 2)
                 while True:
                     x = stack.pop()
-                    comp[x] = cid
+                    state[x] = mark
                     y = -x
-                    if comp[y] == cid:
+                    if state[y] == mark:
                         return False
-                    if pre[y] == 0 and comp[y] == -1:
-                        comp[y] = mirror
+                    if state[y] == 0:
+                        state[y] = mirror
                     if x == v:
                         break
                 cid += 2
@@ -106,19 +109,18 @@ def _gabow_literal(g, n):
 
 def _gabow_compact(g, k):
     nn = 2 * k
-    pre = [0] * nn
-    comp = [-1] * nn
+    state = [0] * nn
     stack = []
     bounds = []
     counter = 1
     cid = 0
     for s in range(nn):
-        if pre[s] or comp[s] != -1 or not g[s]:
+        if state[s] or not g[s]:
             continue
-        pre[s] = counter
+        state[s] = counter
         counter += 1
         stack.append(s)
-        bounds.append(pre[s])
+        bounds.append(state[s])
         verts = [s]
         while verts:
             v = verts[-1]
@@ -126,33 +128,34 @@ def _gabow_compact(g, k):
             descended = False
             while gv:
                 w = gv.pop()
-                if comp[w] != -1:
+                sw = state[w]
+                if sw < 0:
                     continue
-                if pre[w] == 0:
-                    pre[w] = counter
+                if sw == 0:
+                    state[w] = counter
                     counter += 1
                     stack.append(w)
-                    bounds.append(pre[w])
+                    bounds.append(state[w])
                     verts.append(w)
                     descended = True
                     break
-                pw = pre[w]
-                while bounds[-1] > pw:
+                while bounds[-1] > sw:
                     bounds.pop()
             if descended:
                 continue
             verts.pop()
-            if bounds[-1] == pre[v]:
+            if bounds[-1] == state[v]:
                 bounds.pop()
-                mirror = cid + 1
+                mark = -(cid + 1)
+                mirror = -(cid + 2)
                 while True:
                     x = stack.pop()
-                    comp[x] = cid
+                    state[x] = mark
                     y = x ^ 1
-                    if comp[y] == cid:
+                    if state[y] == mark:
                         return False
-                    if pre[y] == 0 and comp[y] == -1:
-                        comp[y] = mirror
+                    if state[y] == 0:
+                        state[y] = mirror
                     if x == v:
                         break
                 cid += 2
