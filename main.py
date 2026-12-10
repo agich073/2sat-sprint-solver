@@ -57,13 +57,13 @@ def _solve_instance(toks, pos, n, m):
     touched = []
     end = pos + 2 * m
     nodes = _NODES
-    for i in range(pos, end, 2):
+    for a, b in zip(toks[pos:end:2], toks[pos + 1:end:2]):
         try:
-            na = nodes[toks[i]]
-            nb = nodes[toks[i + 1]]
+            na = nodes[a]
+            nb = nodes[b]
         except KeyError:
-            na = _node(toks[i])
-            nb = _node(toks[i + 1])
+            na = _node(a)
+            nb = _node(b)
         src = na.neg
         if not src:
             touched.append(src)
@@ -96,20 +96,59 @@ def _solve_instance(toks, pos, n, m):
 
 
 def _solve_probe(data):
-    toks = data.split()
-    if not toks:
-        return []
-    t = int(toks[0])
-    pos = 1
+    toks = []
+    pos = 0
+    t = None
+    need = None
+    n = m = 0
     out = []
-    for _ in range(t):
-        n = int(toks[pos])
-        m = int(toks[pos + 1])
-        pos += 2
-        out.append("SAT" if _solve_instance(toks, pos, n, m) else "UNSAT")
-        pos += 2 * m
+    carry = b""
+    W = 4096
+    for off in range(0, len(data), W):
+        chunk = carry + data[off:off + W]
+        cut = chunk.rfind(b"\n")
+        sp = chunk.rfind(b" ")
+        if sp > cut:
+            cut = sp
+        if cut < 0:
+            carry = chunk
+            continue
+        toks.extend(chunk[:cut].split())
+        carry = chunk[cut + 1:]
+        while True:
+            if t is None:
+                if not toks:
+                    break
+                t = int(toks[0])
+                pos = 1
+                continue
+            if need is None:
+                if len(toks) - pos < 2:
+                    break
+                n = int(toks[pos])
+                m = int(toks[pos + 1])
+                need = 2 + 2 * m
+            if len(toks) - pos < need:
+                break
+            out.append("SAT" if _solve_instance(toks, pos + 2, n, m) else "UNSAT")
+            pos += need
+            need = None
+            if len(out) == t:
+                return out
+            if pos > 8192:
+                del toks[:pos]
+                pos = 0
+    if carry:
+        toks.extend(carry.split())
+    while t is not None and len(out) < t:
+        if need is None:
+            n = int(toks[pos])
+            m = int(toks[pos + 1])
+            need = 2 + 2 * m
+        out.append("SAT" if _solve_instance(toks, pos + 2, n, m) else "UNSAT")
+        pos += need
+        need = None
     return out
-
 
 
 def solve_all(data):
