@@ -1,4 +1,8 @@
-"""Fast 2-SAT solver v24 (prototype): v16 + raw POSIX I/O and os._exit(0).
+"""Fast 2-SAT solver v26: v24 + gc.disable() at startup.
+
+The garbage collector never runs: the solver allocates many small
+lists during graph construction, and cyclic-GC passes over them cost
+~8% on large files. Nothing in the program needs cycle collection.
 
 Changes from v15:
 - Build: literal -> vertex id conversion is done by two module-level
@@ -16,6 +20,7 @@ Changes from v15:
   a component and the instance is UNSAT on the spot.
 """
 
+import gc
 import os
 import sys
 
@@ -186,6 +191,7 @@ def solve_all(data):
 
 
 def main():
+    gc.disable()
     _exit = os._exit
     if os.path.isdir("/input"):
         files = sorted(f for f in os.listdir("/input") if f.endswith(".in"))
