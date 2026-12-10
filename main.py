@@ -1,8 +1,9 @@
-"""Fast 2-SAT solver v26: v24 + gc.disable() at startup.
+"""Fast 2-SAT solver v27: v26 + lazy map build.
 
-The garbage collector never runs: the solver allocates many small
-lists during graph construction, and cyclic-GC passes over them cost
-~8% on large files. Nothing in the program needs cycle collection.
+The dense build no longer materialises the four mapped lists
+(us, vs, nus, nvs); map objects stream straight into the two zip
+append loops, which measured 2-4% faster across shapes. v26 also
+disabled the cyclic GC at startup (~8% on large files).
 
 Changes from v15:
 - Build: literal -> vertex id conversion is done by two module-level
@@ -129,14 +130,14 @@ def satisfiable(ints, pos, n, m):
     end = pos + 2 * m
     if m >= n:
         chunk = ints[pos:end]
-        us = list(map(_LIT.__getitem__, chunk[0::2]))
-        vs = list(map(_LIT.__getitem__, chunk[1::2]))
-        nus = list(map(_NEG.__getitem__, chunk[0::2]))
-        nvs = list(map(_NEG.__getitem__, chunk[1::2]))
+        evens = chunk[0::2]
+        odds = chunk[1::2]
         g = [[] for _ in range(2 * n)]
-        for nu, v in zip(nus, vs):
+        for nu, v in zip(map(_NEG.__getitem__, evens),
+                         map(_LIT.__getitem__, odds)):
             g[nu].append(v)
-        for nv, u in zip(nvs, us):
+        for nv, u in zip(map(_NEG.__getitem__, odds),
+                         map(_LIT.__getitem__, evens)):
             g[nv].append(u)
         return _gabow(g, 2 * n)
 
