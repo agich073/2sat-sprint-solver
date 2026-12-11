@@ -41,15 +41,15 @@ def _probe(r, epoch, perm_true):
     q = [r]
     r.val = epoch
     for u in q:
-        for v in u:
+        for v in u.neg:
             vv = v.val
-            if vv == epoch or vv == perm_true:
-                continue
-            nv = v.neg.val
-            if nv == epoch or nv == perm_true:
-                return None
-            v.val = epoch
-            q.append(v)
+            if vv < epoch:
+                if vv == perm_true:
+                    continue
+                if v.neg.val == epoch:
+                    return None
+                v.val = epoch
+                q.append(v)
     return q
 
 
@@ -64,14 +64,12 @@ def _solve_instance(toks, pos, n, m):
         except KeyError:
             na = _node(a)
             nb = _node(b)
-        src = na.neg
-        if not src:
-            touched.append(src)
-        src.append(nb)
-        src = nb.neg
-        if not src:
-            touched.append(src)
-        src.append(na)
+        if not na:
+            touched.append(na)
+        na.append(nb)
+        if not nb:
+            touched.append(nb)
+        nb.append(na)
     epoch_box = _EPOCH
     perm_true = epoch_box[0]
     epoch = perm_true + 2
@@ -130,7 +128,7 @@ def _solve_probe(data):
                 need = 2 + 2 * m
             if len(toks) - pos < need:
                 break
-            out.append("SAT" if _solve_instance(toks, pos + 2, n, m) else "UNSAT")
+            out.append("SAT" if _dispatch(toks, pos + 2, n, m) else "UNSAT")
             pos += need
             need = None
             if len(out) == t:
@@ -145,34 +143,30 @@ def _solve_probe(data):
             n = int(toks[pos])
             m = int(toks[pos + 1])
             need = 2 + 2 * m
-        out.append("SAT" if _solve_instance(toks, pos + 2, n, m) else "UNSAT")
+        out.append("SAT" if _dispatch(toks, pos + 2, n, m) else "UNSAT")
         pos += need
         need = None
     return out
 
 
+_INT_SAT = None
+
+
+def _dispatch(toks, pos, n, m):
+    global _INT_SAT
+    if m > 2.2 * n and n > 700:
+        if _INT_SAT is None:
+            ns = {"gc": gc, "os": os}
+            exec(_INT_SRC, ns)
+            ns["_init_int"]()
+            _INT_SAT = ns["satisfiable"]
+        ints = list(map(int, toks[pos:pos + 2 * m]))
+        return _INT_SAT(ints, 0, n, m)
+    return _solve_instance(toks, pos, n, m)
+
+
 def solve_all(data):
-    toks = data[:32768].split()
-    if len(data) > 32768 and toks:
-        toks.pop()
-    if len(toks) >= 3:
-        try:
-            pos = 1
-            sum_n = 0
-            sum_m = 0
-            cnt = 0
-            while pos + 1 < len(toks) and cnt < 64:
-                n = int(toks[pos])
-                m = int(toks[pos + 1])
-                sum_n += n
-                sum_m += m
-                cnt += 1
-                pos += 2 + 2 * m
-            if cnt and (sum_m <= 2.2 * sum_n or sum_n <= 700 * cnt):
-                return _solve_probe(data)
-        except ValueError:
-            pass
-    return _solve_int(data)
+    return _solve_probe(data)
 
 
 def main():
